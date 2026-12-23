@@ -18,6 +18,8 @@ input,select{background:var(--card);color:var(--ink);border:1px solid var(--line
 .card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px;margin:8px 0;display:flex;justify-content:space-between;gap:10px;align-items:center}
 .m{color:var(--mut);font-size:14px}.bad{color:var(--bad);font-weight:700}
 #msg{min-height:22px;margin:8px 0}
+.po{display:none}
+@media print{#nav,#msg,button,#app>.grid:not(#nav),#app>label{display:none!important}:root:root:root{--bg:#fff;--card:#fff;--ink:#000;--mut:#333;--line:#999;--bad:#b3261e;color-scheme:light}body{max-width:none}.po{display:block}.card{break-inside:avoid}}
 </style>
 <div id="login"><h1>🐖 Piggery Farm</h1><h2>Log in</h2><form id="lf"><label>Email<input id="u" type="email" required autocomplete="username"></label><label>Password<input id="pw" type="password" required></label><label style="display:flex;align-items:center;gap:10px;min-height:48px"><input type="checkbox" style="width:24px;min-height:24px;margin:0" onchange="document.getElementById('pw').type=this.checked?'text':'password'">Show password</label><button>Enter</button></form><p id="lm" role="alert"></p></div>
 <div id="app" hidden><h1>🐖 Piggery Farm</h1>
@@ -35,12 +37,12 @@ const esc=s=>String(s??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
 const peso=n=>'₱'+(n||0).toLocaleString('en-PH',{minimumFractionDigits:2,maximumFractionDigits:2});
 const kg=n=>+(n/50).toFixed(2)+' sacks';
 const today=()=>new Date(Date.now()-new Date().getTimezoneOffset()*6e4).toISOString().slice(0,10);
-let db,months={},pigs={},ready={},screen='stock',busy=false,armed='',editing=null,only='';
+let db,months={},pigs={},ready={},screen='stock',busy=false,armed='',worker=false,editing=null,only='';
 let feedSet={prices:{},extra:[]};
 const entries=()=>Object.values(months).flat().map(e=>e.type==='buy'&&!e.amount&&feedSet.prices[e.feed]?{...e,amount:e.kg/50*feedSet.prices[e.feed],auto:true}:e).sort((a,b)=>b.date.localeCompare(a.date)||b.id.localeCompare(a.id));
 function stock(){
  const s={};for(const f in FEEDS)s[f]={bal:0,bought:0,paid:0};
- for(const e of entries()){const x=s[e.feed];if(!x)continue;
+ for(const e of entries()){const x=s[e.feed];if(!x||e.type==='count')continue;
   if(e.type==='feed')x.bal-=e.kg;else{x.bal+=e.kg;if(e.amount){x.bought+=e.kg;x.paid+=e.amount}}}
  for(const f in s)s[f].price=s[f].bought?s[f].paid/s[f].bought:0;
  return s}
@@ -51,20 +53,23 @@ const names=()=>Object.values(pigs).filter(p=>!p.archived||p.name===editing?.ent
 const FORMS={
  feeds:['Feed prices',()=>'<p class="m">Price per 50 kg sack. Used for deliveries that have no price of their own.</p>'+Object.keys(FEEDS).map((f,i)=>F('p'+i,esc(f)+' (₱)','number',feedSet.prices[f]??'',false)).join('')+F('add','Add a new feed (name)','text','',false)],
  feed:['Add feeding',()=>Object.keys(pigs).length?D()+S('pig','Pig or batch',names())+S('feed','Feed',Object.keys(FEEDS))+F('sacks','Sacks eaten (0.5 = half)','number'):'<p>Add a pig first.</p>'],
- buy:['Add purchase',()=>D()+S('feed','Feed',Object.keys(FEEDS))+F('bags','Sacks delivered','number')+F('price','Price per sack (₱), 0 = use Feed prices','number')],
+ count:['Count stock',()=>D()+S('feed','Feed',Object.keys(FEEDS))+F('sacks','Sacks you actually counted','number')],
+ adv:['Add advance',()=>D()+F('name','Name')+F('note','Money, rice, etc.')+F('amount','Amount (₱)','number')+S('paid','Status',['Not paid','Paid'])],
+ buy:['Add feed delivery',()=>D()+S('feed','Feed',Object.keys(FEEDS))+F('bags','Sacks delivered','number')+F('price','Price per sack (₱), 0 = use Feed prices','number')],
  open:['Opening stock',()=>D()+S('feed','Feed',Object.keys(FEEDS))+F('sacks','Sacks on hand','number')],
  pig:['Add / update pig',()=>F('name','ID (same ID updates it)')+S('kind','Type',['Sow','Boar','Piglets','Fattener'])+F('heads','Fattener: heads (blank = born less died)','number','',false)+F('cost','Fattener: cost of piglets (₱)','number','',false)+F('breed','Breed','text','',false)+F('bred','Sow: date bred','date','',false)+F('weaned','Sow: date piglets weaned (starts new computation)','date','',false)+S('mother','Batch: mother sow',['None',...Object.values(pigs).filter(p=>p.kind==='Sow').map(p=>p.name)])+F('farrow','Batch: date born','date','',false)+F('start','Fattener: date fattening started','date','',false)+F('born','Batch: piglets born alive','number','',false)+F('died','Batch: died','number','',false)+F('sold','Piglets: sold','number','',false)],
  sale:['Add sale',()=>Object.keys(pigs).length?D()+S('pig','Batch or pig sold',names())+F('heads','Heads sold','number')+F('weight','Total live weight sold (kg)','number')+F('amount','Total amount received (₱)','number'):'<p>Add a pig first.</p>'],
  exp:['Add expense',()=>D()+S('pig','Expense for',['General farm',...names()])+S('cat','Category',['Vaccine','Medicine and vet','Labor','Utilities','Repairs','Transport','Other'])+F('note','Description','text','',false)+F('amount','Amount (₱)','number')]};
-const PAGES={stock:'Feed stock',pigs:'My pigs',money:'Expenses',report:'Batch & sow report',arch:'Archive',log:'History'};
+const PAGES={stock:'Feed stock',pigs:'My pigs',money:'Expenses',report:'Batch & sow report',tally:'Feed tally',advs:'Advances',arch:'Archive',log:'History'};
 $('nav').innerHTML=Object.entries({...Object.fromEntries(Object.entries(FORMS).map(([k,v])=>[k,v[0]])),...PAGES}).map(([k,v])=>`<button data-go="${k}">${v}</button>`).join('');
 const btns=p=>`<div style="display:flex;gap:8px;margin-top:8px"><button class="x" data-rec="${esc(p.name)}">Edit records</button><button class="x" data-pig="${Object.keys(pigs).find(k=>pigs[k]===p)}">Edit details</button><button class="x" data-arch="${Object.keys(pigs).find(k=>pigs[k]===p)}">${p.archived?'Unarchive':'Archive'}</button></div>`;
 const card=(a,b,r='')=>`<div class="card"><div><b>${a}</b><div class="m">${b}</div></div><div>${r}</div></div>`;
 function render(){
+ if(worker&&!['buy','pig','exp','feed','open','sale','stock'].includes(screen))screen='stock';
  let h='';const E=entries(),s=stock();
  if(FORMS[screen]){h=`<h2>${FORMS[screen][0]}</h2><form id="f">${FORMS[screen][1]()}<button>Save</button></form>`}
  else{h=`<h2>${PAGES[screen]}</h2>`;
-  if(screen==='stock')for(const f in s)h+=card(esc(f),peso(s[f].price*50)+' per sack'+(s[f].bal<=FEEDS[f]?' · <span class="bad">REORDER</span>':''),`<b>${kg(s[f].bal)}</b>`);
+  if(screen==='stock')for(const f in s)h+=card(esc(f),(worker?'':peso(s[f].price*50)+' per sack')+(s[f].bal<=FEEDS[f]?' · <span class="bad">REORDER</span>':''),`<b>${kg(s[f].bal)}</b>`);
   if(screen==='pigs')for(const p of Object.values(pigs).filter(p=>!p.archived)){
    const m=E.filter(e=>e.type==='feed'&&e.pig===p.name);let t=p.kind+(p.breed?' · '+esc(p.breed):'');
    if(p.kind==='Sow'&&p.bred){const d=new Date(p.bred);d.setUTCDate(d.getUTCDate()+114);t+='<br>Farrowing: '+d.toISOString().slice(0,10)}
@@ -73,10 +78,10 @@ function render(){
   if(screen==='report'||screen==='arch'){const inView=p=>!!p.archived===(screen==='arch');const sum=(a,k)=>a.reduce((t,e)=>t+(+e[k]||0),0);
    const days=(a,b)=>Math.round((new Date(b)-new Date(a))/864e5);let G=0,X=0;h+='<h2>Fattener batches</h2>';
    for(const p of Object.values(pigs).filter(p=>p.kind==='Fattener'&&inView(p))){const mine=E.filter(e=>e.pig===p.name),fd=mine.filter(e=>e.type==='feed'),ex=mine.filter(e=>e.type==='exp'),sl=mine.filter(e=>e.type==='sale'),
-     feed=fd.reduce((a,e)=>a+e.kg*(s[e.feed]?.price||0),0),vac=sum(ex.filter(e=>e.cat==='Vaccine'),'amount'),oth=sum(ex,'amount')-vac,buy=+p.cost||0,total=feed+vac+oth+buy,gross=sum(sl,'amount'),wt=sum(sl,'weight'),sold=sum(sl,'heads'),last=sl[0]?.date;
+     feed=+p.feedcost||fd.reduce((a,e)=>a+e.kg*(s[e.feed]?.price||0),0),vac=sum(ex.filter(e=>e.cat==='Vaccine'),'amount'),oth=sum(ex,'amount')-vac,buy=+p.cost||0,total=feed+vac+oth+buy,gross=sum(sl,'amount'),wt=sum(sl,'weight'),sold=sum(sl,'heads'),last=sl[0]?.date;
     G+=gross;X+=total;
     const rows=[['Mother sow',esc(p.mother||'-')],['Date born',esc(p.farrow||'-')],['Piglets born',+p.born||0],['Died',+p.died||0],['Fatteners',+p.heads||Math.max(0,(+p.born||0)-(+p.died||0))],['Fattening started',esc(p.start||'-')],['Last sale',esc(last||'-')],['Age at last sale',p.farrow&&last?days(p.farrow,last)+' days':'-'],['Days fattening',p.start&&last?days(p.start,last)+' days':'-'],
-     ...Object.keys(FEEDS).filter(f=>fd.some(e=>e.feed===f)).map(f=>[esc(f),kg(sum(fd.filter(e=>e.feed===f),'kg'))]),['TOTAL FEED EATEN',kg(sum(fd,'kg'))],['Feed per head',+p.heads?kg(sum(fd,'kg')/p.heads):'-'],['Feed cost',peso(feed)],['Vaccine',peso(vac)],['Other expenses',peso(oth)],['Piglet cost',peso(buy)],['TOTAL EXPENSES',peso(total)],['Heads sold',sold],['Weight sold',wt+' kg'],['Average price per kg',wt?peso(gross/wt):'-'],['GROSS INCOME',peso(gross)],['NET INCOME',(gross<total?'<span class="bad">Loss ':'<span>')+peso(Math.abs(gross-total))+'</span>']];
+     ...Object.keys(FEEDS).filter(f=>fd.some(e=>e.feed===f)).map(f=>[esc(f),kg(sum(fd.filter(e=>e.feed===f),'kg'))]),['TOTAL FEED EATEN',kg(sum(fd,'kg'))],['Feed per head',+p.heads?kg(sum(fd,'kg')/p.heads):'-'],['Feed cost',peso(feed)],['Vaccine',peso(vac)],['Other expenses',peso(oth)],['Piglet cost',peso(buy)],['TOTAL EXPENSES',peso(total)],['Heads sold',sold],['Weight sold',wt+' kg'],['Average price per kg',wt?peso(gross/wt):'-'],['GROSS INCOME',peso(gross)],['NET INCOME',(gross<total?'<span class="bad">Loss ':'<span>')+peso(Math.abs(gross-total))+'</span>'],...(p.share?[['Shared amount (half)',peso((gross-total)/2)]]:[])];
     h+=`<div class="card" style="display:block"><b>${esc(p.name)}</b>`+rows.map(r=>`<div style="display:flex;justify-content:space-between;gap:10px"><span class="m">${r[0]}</span><b>${r[1]}</b></div>`).join('')+btns(p)+'</div>'}
    h+=card('All batches','Gross '+peso(G)+'<br>Expenses '+peso(X),`<div class="m">Net ${G<X?'loss':'income'}</div><b>${peso(Math.abs(G-X))}</b>`);
    h+='<h2>Sows after weaning</h2>';const W=Object.values(pigs).filter(p=>p.kind==='Sow'&&p.weaned&&inView(p));
@@ -89,13 +94,23 @@ function render(){
      const fd=mine.filter(e=>e.type==='feed');let t=Object.keys(FEEDS).filter(f=>fd.some(e=>e.feed===f)).map(f=>esc(f)+': '+kg(sum(fd.filter(e=>e.feed===f),'kg'))+'<br>').join('')+'<b>Total feed: '+kg(sum(fd,'kg'))+'</b><br>Feed cost: '+peso(feed)+'<br>Other expenses: '+peso(other);
      if(kind==='Fattener')t+='<br>Piglet cost: '+peso(buy)+'<br>Total expenses: '+peso(total)+'<br>Income: '+peso(inc)+'<br>Heads sold: '+sum(sales,'heads')+' of '+(+p.heads||0);
      h+=card(esc(p.name),t+btns(p),kind==='Sow'?`<div class="m">Total</div><b>${peso(total)}</b>`:`<div class="m">${inc<total?'Loss so far':'Profit'}</div><b class="${inc<total?'bad':''}">${peso(Math.abs(inc-total))}</b>`)}}}
+  if(screen==='tally')for(const f in FEEDS){const L=E.filter(e=>e.feed===f);if(!L.length)continue;
+   const net=a=>a.reduce((t,e)=>t+(e.type==='count'?0:e.type==='feed'?-e.kg:e.kg),0),used=L.filter(e=>e.type==='feed'),by={};
+   for(const e of used)by[e.pig]=(by[e.pig]||0)+e.kg;
+   const got=L.filter(e=>e.type==='buy'||e.type==='open').reduce((t,e)=>t+e.kg,0),c=L.find(e=>e.type==='count');
+   let t='Delivered: '+kg(got)+'<br>Used: '+kg(used.reduce((a,e)=>a+e.kg,0))+Object.entries(by).map(([p,v])=>'<br>&nbsp;&nbsp;'+esc(p)+': '+kg(v)).join('');
+   if(c){const gap=net(L.filter(e=>e.date<=c.date))-c.kg;t+='<br>Counted '+esc(c.date)+': '+kg(c.kg)+'<br>'+(gap>0?'<span class="bad">Missing: '+kg(gap)+'</span>':gap<0?'Extra: '+kg(-gap):'Matches')}
+   if(net(L)<0)t+='<br><span class="bad">More used than delivered. Check for a delivery not recorded.</span>';
+   h+=card(esc(f),t,`<div class="m">Should have</div><b>${kg(net(L))}</b>`)}
+  if(screen==='advs'){const A=E.filter(e=>e.type==='adv');h+=card('NOT YET PAID','All names',`<b>${peso(A.filter(e=>e.paid!=='Paid').reduce((a,e)=>a+e.amount,0))}</b>`)+A.map(e=>card(esc(e.name)+' · '+esc(e.note),esc(e.date)+' · '+esc(e.paid),peso(e.amount)+` <button class="x" data-edit="${esc(e.id)}">Edit</button>`)).join('')}
   if(screen==='money'){const pc=Object.values(pigs).reduce((a,p)=>a+(p.kind==='Fattener'?+p.cost||0:0),0),c={'Feed purchases':0,'Piglet purchases':pc};let t=pc;for(const e of E){if(e.type!=='buy'&&e.type!=='exp')continue;const k=e.type==='buy'?'Feed purchases':e.cat;c[k]=(c[k]||0)+e.amount;t+=e.amount}
    h+=card('TOTAL INCOME','All sales',`<b>${peso(E.filter(e=>e.type==='sale').reduce((a,e)=>a+e.amount,0))}</b>`)+card('TOTAL EXPENSES','All records',`<b>${peso(t)}</b>`)+Object.entries(c).map(([k,v])=>card(esc(k),'',peso(v))).join('')}
   if(screen==='log'&&only)h+=`<p><b>${esc(only)}</b> records only. Tap History to see all.</p>`;
   if(screen==='log')for(const e of E.filter(e=>!only||e.pig===only)){
-   const t={feed:`Fed ${esc(e.pig)}`,buy:'Purchase',open:'Opening stock',exp:esc(e.cat),sale:`Sale: ${esc(e.pig)}`}[e.type];
-   h+=card(t,esc(e.date)+' · '+(e.type==='sale'?e.heads+' head, '+(e.weight||0)+' kg, '+peso(e.amount):e.type==='exp'?esc(e.note)+' '+peso(e.amount):esc(e.feed)+' '+kg(e.kg)),`<button class="x" data-edit="${esc(e.id)}">Edit</button> <button class="x" data-del="${esc(e.id)}">${armed===e.id?'Confirm':'Delete'}</button>`)}
+   const t={feed:`Fed ${esc(e.pig)}`,buy:'Delivery',count:'Stock count',adv:`Advance: ${esc(e.name)}`,open:'Opening stock',exp:esc(e.cat),sale:`Sale: ${esc(e.pig)}`}[e.type];
+   h+=card(t,esc(e.date)+' · '+(e.type==='adv'?esc(e.note)+' '+peso(e.amount):e.type==='sale'?e.heads+' head, '+(e.weight||0)+' kg, '+peso(e.amount):e.type==='exp'?esc(e.note)+' '+peso(e.amount):esc(e.feed)+' '+kg(e.kg)),`<button class="x" data-edit="${esc(e.id)}">Edit</button> <button class="x" data-del="${esc(e.id)}">${armed===e.id?'Confirm':'Delete'}</button>`)}
   if((screen==='pigs'&&!Object.keys(pigs).length)||(screen==='log'&&!E.length))h+='<p class="m">Nothing recorded yet.</p>'}
+ if(!FORMS[screen]&&!worker)h=`<p class="po">Printed ${today()}</p><div class="grid"><button data-print="page">Print / Save PDF</button><button data-print="all">Print all reports</button></div>`+h;
  $('view').innerHTML=h;
  if(editing&&FORMS[screen])for(const[k,v]of Object.entries(editing.values)){const el=$('f')?.elements?.[k];if(el)el.value=v}}
 async function write(fn){
@@ -109,6 +124,9 @@ document.addEventListener('click',async ev=>{
   editing={entry:e,values:{...e,bags,sacks:bags,price:!e.auto&&e.amount&&bags?e.amount/bags:0,...(e.type==='sale'?{amount:e.amount}:{}),...(e.type==='exp'?{pig:e.pig||'General farm'}:{})}};
   screen=e.type;$('msg').textContent='Editing a record. Change it, then tap Save.';render();return scrollTo(0,0)}
  if(pk){editing={key:pk,values:{...pigs[pk],mother:pigs[pk].mother||'None'}};screen='pig';$('msg').textContent='Editing '+pigs[pk].name;render();return scrollTo(0,0)}
+ if(b.dataset.print){if(worker)return;
+  if(b.dataset.print==='all'){const was=screen;let all='';for(const k of ['stock','tally','report','money','advs','arch']){screen=k;render();all+=$('view').innerHTML}screen=was;$('view').innerHTML=all}
+  window.print();return}
  const ak=b.dataset.arch;
  if(ak){const p=pigs[ak],on=!p.archived;if(await write(()=>db.doc('pigs/'+ak).set({...p,archived:on})))$('msg').textContent=p.name+(on?' moved to Archive.':' is active again.');return}
  if(b.dataset.rec){only=b.dataset.rec;editing=null;screen='log';$('msg').textContent='';render();return scrollTo(0,0)}
@@ -127,6 +145,7 @@ document.addEventListener('submit',async ev=>{
   if(Object.entries(pigs).some(([k,p])=>k!==key&&p.name.toLowerCase()===d.name.toLowerCase())){$('msg').textContent='That ID is already used.';return}
   for(const k in d)if(d[k]===''||d[k]==='None')delete d[k];
   if(pigs[key].archived)d.archived=true;
+  for(const k of ['feedcost','share'])if(pigs[key][k])d[k]=pigs[key][k];
   job=()=>{const w=fs.batch();w.set(base.collection('pigs').doc(key),d);
    if(d.name!==was){for(const[m,list]of Object.entries(months))if(list.some(e=>e.pig===was))w.set(base.collection('months').doc(m),{entries:list.map(e=>e.pig===was?{...e,pig:d.name}:e)});
     for(const[k,p]of Object.entries(pigs))if(p.mother===was)w.set(base.collection('pigs').doc(k),{...p,mother:d.name})}
@@ -134,11 +153,13 @@ document.addEventListener('submit',async ev=>{
  else if(type==='pig'){d.name=d.name.trim();if(!d.name)return;
   const key=encodeURIComponent(d.name.toLowerCase()).replace(/[^a-z0-9]/g,'_'),old=pigs[key]||{};
   for(const k in d)if(d[k]===''||d[k]==='None')delete d[k];
-  job=()=>db.doc('pigs/'+key).set({...old,...d,name:old.name||d.name})}
+  job=()=>db.doc('pigs/'+key).set({...old,...d,name:old.name||d.name,kind:old.kind||d.kind})}
  else{if(!d.date||(type==='feed'&&!d.pig))return;
   const old=editing?.entry,e={id:old?old.id:Date.now()+'-'+Math.random().toString(36).slice(2,6),type,date:d.date};
   if(type==='exp')Object.assign(e,{pig:d.pig==='General farm'?'':d.pig,cat:d.cat,note:d.note,amount:+d.amount});
   else if(type==='sale'){if(!d.pig)return;Object.assign(e,{pig:d.pig,heads:+d.heads,weight:+d.weight,amount:+d.amount})}
+  else if(type==='adv')Object.assign(e,{name:d.name,note:d.note,amount:+d.amount,paid:d.paid});
+  else if(type==='count')Object.assign(e,{feed:d.feed,kg:50*d.sacks});
   else{e.feed=d.feed;e.kg=50*(type==='buy'?+d.bags:+d.sacks);
    if(type==='buy')e.amount=d.bags*d.price;
    if(type==='feed'){e.pig=d.pig;const same=old&&old.feed===d.feed,left=stock()[d.feed].bal+(same?old.kg:0);if(e.kg>left&&!(same&&e.kg<=old.kg)){$('msg').textContent='Not enough stock: only '+kg(left)+' left.';return}}}
@@ -150,6 +171,7 @@ document.addEventListener('submit',async ev=>{
 render();
 firebase.initializeApp({apiKey:"AIzaSyAyN00g1eNlHIDCbZfrgszQ6hfRbdXRSf0",authDomain:"piggery-farm-408c8.firebaseapp.com",projectId:"piggery-farm-408c8",appId:"1:357806631763:web:6f71df43eb03ecccc84fa6"});
 const auth=firebase.auth(),fs=firebase.firestore();
+const OWNER='bBjrS8NHPARE49EsMAaXZfafpMO2',WORKER='fiLsGheojjTyZekaBkF2McjMyrh1',ALLOWED=['buy','pig','exp','feed','open','sale','stock'];
 let unsub=[],base;
 function listen(col,key,apply){return base.collection(col).onSnapshot({includeMetadataChanges:true},q=>{
  apply(q.docs);if(!q.metadata.fromCache)ready[key]=true;
@@ -159,7 +181,10 @@ function listen(col,key,apply){return base.collection(col).onSnapshot({includeMe
 auth.onAuthStateChanged(user=>{
  unsub.forEach(f=>f());unsub=[];months={};pigs={};ready={};db=null;feedSet={prices:{},extra:[]};
  $('login').hidden=!!user;$('app').hidden=!user;if(!user)return;
- base=fs.collection('users').doc(user.uid);
+ worker=user.uid===WORKER;screen='stock';editing=null;only='';
+ base=fs.collection('users').doc(worker?OWNER:user.uid);
+ document.querySelectorAll('#nav button').forEach(b=>b.hidden=worker&&!ALLOWED.includes(b.dataset.go));
+ $('bk').hidden=worker;$('rs').parentElement.hidden=worker;
  db={doc:path=>{const[c,id]=path.split('/');return base.collection(c).doc(id)}};
  $('msg').textContent='Loading…';
  unsub=[listen('months','m',ds=>{months=Object.fromEntries(ds.map(d=>[d.id,d.data().entries||[]]))}),
@@ -169,6 +194,7 @@ auth.onAuthStateChanged(user=>{
 $('lf').onsubmit=async ev=>{ev.preventDefault();$('lm').textContent='Signing in…';
  try{await auth.signInWithEmailAndPassword($('u').value.trim(),$('pw').value);$('lf').reset();$('pw').type='password';$('lm').textContent=''}
  catch(e){$('lm').textContent=e.code==='auth/network-request-failed'?'No internet connection.':'Could not log in. Check your email and password.'}};
+window.onafterprint=()=>render();
 $('lock').onclick=()=>auth.signOut();
 const connected=()=>ready.m&&ready.p;
 $('bk').onclick=()=>{if(!connected())return $('msg').textContent='Still connecting.';
